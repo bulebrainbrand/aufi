@@ -1,0 +1,8 @@
+{
+  "name": "@aufi/core",
+  "private": "true",
+  "license": "MIT",
+  "devDependencies": {
+    "vite-plus": "^1.10.0"
+  }
+}
