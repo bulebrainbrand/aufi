@@ -1,6 +1,6 @@
 # 03. API 草案
 
-> Q1〜Q21 の回答を反映済み。未決なし。
+> Q1〜Q25 の回答を反映済み。未決なし。
 
 ## パッケージと import
 
@@ -51,20 +51,19 @@ import {
 } from "aufi";
 import { createMachine } from "@aufi/dom";
 
-const Counter = defineRenderer<{ count: number }, { newCount: number }>(
-  ({ count }, input) => (
-    <button onClick={() => input({ newCount: count + 1 })}>{count}</button>
-  ),
-);
+const Counter = defineRenderer<{ count: number }>(({ count }, input) => (
+  <button onClick={() => input()}>{count}</button>
+));
 
 const machine = defineMachine({
   initial: { state: "main", value: { count: 0 } },
   states: {
     main: defineState<{ count: number }>({
+      out: [Counter],
       io: [
-        defineArrow(Counter, ({ newCount }) => ({
+        defineArrow(Counter, (_input, { count }) => ({
           state: "main",
-          value: { count: newCount },
+          value: { count: count + 1 },
         })),
       ],
     }),
@@ -90,15 +89,17 @@ type FetchResult =
   | { type: "ok"; value: string }
   | { type: "err"; status: number };
 
-const fetcher = defineIO<FetchResult>(async ({ signal }) => {
-  try {
-    const res = await fetch("https://example.com", { signal });
-    if (res.ok) return { type: "ok", value: await res.text() };
-    return { type: "err", status: res.status };
-  } catch {
-    return { type: "err", status: 0 };
-  }
-});
+const fetcher = defineIO<{ url: string }, FetchResult>(
+  async ({ signal, value }) => {
+    try {
+      const res = await fetch(value.url, { signal });
+      if (res.ok) return { type: "ok", value: await res.text() };
+      return { type: "err", status: res.status };
+    } catch {
+      return { type: "err", status: 0 };
+    }
+  },
+);
 
 const fetchMachine = defineMachine({
   initial: { state: "loading", value: { url: "https://example.com" } },
@@ -183,14 +184,22 @@ export function defineMachine<const Def extends MachineDef>(
 ```ts
 export interface StateDef<Value> {
   readonly out?: readonly Renderer<Value, void>[];
-  readonly io?: readonly Arrow[];
+  readonly io?: readonly Arrow<any, any, any, Value>[];
   readonly child?: Machine;
   readonly childInput?: (value: Value) => unknown;
 }
 
-export function defineState<Value, const Def extends StateDef<Value>>(
-  def: Def,
-): Def;
+export function defineState<Value>(
+  def: StateDef<Value> & {
+    readonly io: readonly Arrow<any, any, any, Value>[];
+  },
+): StateDef<Value> & {
+  readonly io: readonly Arrow<any, any, any, Value>[];
+};
+
+export function defineState<Value>(
+  def: StateDef<Value> & { readonly io?: undefined },
+): StateDef<Value> & { readonly io?: undefined };
 ```
 
 - `out` は描画するレンダラーの一覧。値が props として渡る。
@@ -198,8 +207,10 @@ export function defineState<Value, const Def extends StateDef<Value>>(
 - `child` を指定すると、props に `$Child` が自動で入る。
 - `childInput` は子の初期値を作る関数。親の現在値を引数に取り、子の `initial.state` の値になる。省略時は子の `initial.value`。
 - `childInput` の戻り値が子の初期状態の値と合うかは `defineMachine` で型検査する。
-- `io` を持たない（または空の）状態は終端状態。遷移を受け付けず、子なら親に完了を通知する。
+- `io` を省略した状態は終端状態。遷移を受け付けず、子なら親に完了を通知する。
 - 終端状態は `out` を持てるが、`child` は持てない（開発時に検査）。
+- `io` を書くなら1つ以上の矢印を置く。空配列は使わない。
+- 2つの overload は、`io` を書いたかどうかを戻り値の型に残し、終端状態の型を正確にするため。
 - `Value` は状態の値の型。`void` も許す。
 - 状態の初期値はここには置かない（Q4）。
 
@@ -246,7 +257,8 @@ export function defineRenderer<Value, Input = void>(
 - `Input` は `input(payload)` で送る値。省略すると引数なしの `input()` になる。
 - `$Child` は常に props に存在する。子マシンがない状態では何も描画しない。
 - レンダラーは React コンポーネントではなく記述子を返す。描画は DOM ランタイムが行う。
-- `defineRenderer` は意味論的に `defineIO` を継承する。表示されながら同期の input を生む source であり、`input(payload)` の payload は IO の結果と同じ「マシンへの input」として矢印に渡る（Q20）。
+- `defineRenderer` は `defineIO` の wrapper として実装する。source の生成・ライフサイクルは `defineIO` に寄せ、`defineRenderer` は同期 input の emitter と `render` を足す（Q24）。
+- 表示されながら同期の input を生む source であり、`input(payload)` の payload は IO の結果と同じ「マシンへの input」として矢印に渡る（Q20）。
 - レンダラーは `name` を持たない。ログは from / to のみを出す。
 
 ### Page と $Child
@@ -261,27 +273,33 @@ const Page = defineRenderer<{}>(({ $Child }) => (
 ```
 
 状態の値に `$Child` を書く必要はない。
+同じ状態で `$Child` を描画できるのは1つの renderer だけ。複数の renderer が描画しようとしたら実行時エラーになる（Q25）。
 
 ## defineIO
 
 ```ts
-export interface IOContext {
+export interface IOContext<Value = unknown> {
   readonly signal: AbortSignal;
+  readonly value: Value;
 }
 
-export type IO<Input = void> = InputSource<Input> & {
+export type IO<Value = unknown, Input = void> = InputSource<Input> & {
   readonly kind: "io";
-  readonly run: (ctx: IOContext) => Promise<Input>;
+  readonly run: (ctx: IOContext<Value>) => Promise<Input>;
 };
 
-export function defineIO<Input = void>(
-  run: (ctx: IOContext) => Promise<Input>,
-): IO<Input>;
+export function defineIO<Value = unknown, Input = void>(
+  run: (ctx: IOContext<Value>) => Promise<Input>,
+): IO<Value, Input>;
 ```
 
 - 状態の入場時に実行される。
 - `ctx.signal` は状態の退場で abort される。
-- `run` の戻り値がマシンへの input になる。IO 自身は入力を受け取らない（Q7）。
+- `ctx.value` は入場時点の状態の値。IO は値を読めるが、書き換えない。
+- `IO<Value, Input>` の `Value` は `ctx.value` の型。`defineIO<{ url: string }, FetchResult>` のように指定する。
+- `Value` を省略すると `unknown` になる。状態の値を使わない IO は `defineIO<unknown, FetchResult>` のように `Value` に `unknown` を置く。
+- `defineState<Value>` の `io` に置くとき、IO の `Value` が状態の `Value` と互換かは `defineArrow` の IO overload で型検査する。
+- `run` の戻り値がマシンへの input になる。IO は input を引数に取らない（結果だけを返す）。
 - 失敗は reject ではなく Result で返すことを推奨する（Q8）。
 
 ## defineArrow
@@ -295,36 +313,59 @@ export interface Transition<State extends string = string, Value = unknown> {
 export type InputOf<S> =
   S extends Machine<any> ? DoneOf<S> :
   S extends Renderer<any, infer Input> ? Input :
-  S extends IO<infer Input> ? Input :
+  S extends IO<any, infer Input> ? Input :
   never;
 
 export interface Arrow<
-  S = Renderer<any, any> | IO<any> | Machine,
+  S = Renderer<any, any> | IO<any, any> | Machine,
   Target extends string = string,
   Value = unknown,
+  Current = unknown,
 > {
   readonly source: S;
-  readonly map: (input: InputOf<S>) => Transition<Target, Value>;
+  readonly map: (
+    input: InputOf<S>,
+    current: Current,
+  ) => Transition<Target, Value>;
 }
 
-export function defineArrow<M extends Machine, Target extends string, Value>(
-  source: M,
-  map: (done: DoneOf<M>) => Transition<Target, Value>,
-): Arrow<M, Target, Value>;
-
 export function defineArrow<
-  S extends Renderer<any, any> | IO<any>,
+  M extends Machine,
   Target extends string,
   Value,
+  Current = unknown,
+>(
+  source: M,
+  map: (done: DoneOf<M>, current: Current) => Transition<Target, Value>,
+): Arrow<M, Target, Value, Current>;
+
+export function defineArrow<
+  IOValue,
+  Input,
+  Target extends string,
+  Value,
+  Current extends IOValue = IOValue,
+>(
+  source: IO<IOValue, Input>,
+  map: (input: Input, current: Current) => Transition<Target, Value>,
+): Arrow<IO<IOValue, Input>, Target, Value, Current>;
+
+export function defineArrow<
+  S extends Renderer<any, any>,
+  Target extends string,
+  Value,
+  Current = unknown,
 >(
   source: S,
-  map: (input: InputOf<S>) => Transition<Target, Value>,
-): Arrow<S, Target, Value>;
+  map: (input: InputOf<S>, current: Current) => Transition<Target, Value>,
+): Arrow<S, Target, Value, Current>;
 ```
 
 - source がレンダラーなら input は `Input`。
-- source が IO なら input は `Input`（IO の結果）。
+- source が IO なら input は `Input`（IO の結果）。IO の `Value` が状態の `Value` に代入可能かを型検査する。
 - source が子マシンなら input は `DoneOf<M>`。
+- 第2引数 `current` は、矢印が発火した時点の状態の値。`defineState<Value>` の中では `Value` として文脈的に型付けられる。
+- `current` は遷移を適用する前の値。自己遷移でも同じ。
 - `map` は同期関数。Promise は返さない。
 - 遷移先の名前と値の整合は `defineMachine` の段階で検査する（Q13）。
 - 1つの source につき矢印は1つ（Q10）。
@@ -333,8 +374,8 @@ export function defineArrow<
 
 ```ts
 export type TerminalStateName<States> = {
-  [K in keyof States & string]: States[K] extends { io: infer IO }
-    ? IO extends readonly [] ? K : never
+  [K in keyof States & string]: States[K] extends { io: readonly Arrow<any, any, any, any>[] }
+    ? never
     : K;
 }[keyof States & string];
 

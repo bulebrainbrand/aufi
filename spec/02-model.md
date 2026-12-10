@@ -8,7 +8,7 @@
 | 状態（state） | マシンの1ノード。名前と型付きの値を持つ。`defineState` で定義する。 |
 | 値（value） | 状態が保持するデータ。描画時の props になる。 |
 | レンダラー（renderer） | 値を受け取り JSX を返す純関数。`input(payload)` でマシンに input を送る。`defineRenderer` で定義する。 |
-| IO | 状態に入ったとき実行される非同期処理。結果がマシンへの input になる。`defineIO` で定義する。 |
+| IO | 状態に入ったとき実行される非同期処理。状態の値を読み、結果がマシンへの input になる。`defineIO` で定義する。 |
 | 矢印（arrow） | 入力元が生む input から、遷移先と新しい値への写像。`defineArrow` で定義する。 |
 | 入力（input） | マシンに届き、矢印の引き金になる値。レンダラーの input、IO の結果、子の完了値がある。 |
 | out | 状態が描画するレンダラーの一覧。 |
@@ -25,8 +25,9 @@
 
 レンダラーも IO も「マシンへの input を生む source」である。
 `defineRenderer` は意味論的に `defineIO` を継承する。
-IO は状態の入場時に非同期で input を1回生み、レンダラーは表示されながら同期の input を生む。
-どちらも矢印の `map` には同じ「input」として渡る（Q20）。
+IO は状態の入場時に状態の値を受け取り、非同期で input を1回生む。
+レンダラーは表示されながら同期の input を生む。
+どちらも矢印の `map` には同じ「input」として渡る（Q20、Q23）。
 
 ## 構造
 
@@ -36,19 +37,20 @@ Machine
 └─ states: Record<StateName, State>
 
 InputSource<Input>
-├─ IO<Input>                    run(ctx) -> Promise<Input>
+├─ IO<Value, Input>             run({ signal, value }) -> Promise<Input>
 └─ Renderer<Value, Input>       render + input()（IO の同期版）
 
 State<Value>
 ├─ out: Renderer<Value>[]      状態の間ずっと描画する
-├─ io?: Arrow[]                入力元と矢印。なければ終端状態
+├─ io?: Arrow<Value>[]         入力元と矢印。なければ終端状態
 ├─ child?: Machine             子マシン
 └─ childInput?: (value) => ... 子の初期値
 
 Arrow
-├─ source: Renderer<Value, Input> | IO<Input> | Machine
-└─ map: (input) => { state, value }
+├─ source: Renderer<Value, Input> | IO<Value, Input> | Machine
+└─ map: (input, current) => { state, value }
         input は source の input、IO の結果、または子の完了値
+        current は矢印が属する状態の現在値
 ```
 
 矢印は「遷移元の状態」に置く。ただし矢印の source は状態そのものではなく、
@@ -78,7 +80,8 @@ Arrow
 - source が IO なら、この状態の入場時に実行され、結果を受ける。
 - source が子マシンなら、子が終端状態に入ったときの完了値を受ける。
 - 1つの状態に複数の矢印を置ける。source はそれぞれ別のものにする（Q10）。
-- 矢印の `map` は1つの遷移を返す。分岐は `map` の中で書く。
+- 矢印の `map` は input と現在値を受け取り、1つの遷移を返す。分岐は `map` の中で書く。
+- 現在値は遷移を適用する前の値。自己遷移でも同じ。
 - 矢印どうしをつなぐことはしない。
 
 ## 例の読み替え
@@ -86,7 +89,7 @@ Arrow
 ### counter
 
 ```text
-[main] -- Counter の input { newCount } --> [main] { count: newCount }
+[main] -- Counter の input --> [main] { count: current.count + 1 }
 ```
 
 ### fetcher
@@ -150,7 +153,7 @@ const machine = defineMachine({
 - 自己遷移では子を再マウントしないため、`childInput` も再評価しない（Q6）。
 - 親が先に退場したら子は停止し、完了は通知されない。
 - 終端状態は `out` を持てるが、`child` は持てない。
-- 終端状態は `io` を持たない（`io: []` でもよい）。
+- 終端状態は `io` を省略する。空配列は置かない。
 - ルートマシンの終端は親がないので、表示を保持したまま停止する。
 - 親の矢印が同期的に親を遷移させる場合、終端状態の表示は一瞬も見えないことがある。
 

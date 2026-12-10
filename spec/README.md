@@ -1,6 +1,6 @@
 # aufi 仕様書
 
-> ステータス: **Draft 1.3**（Q1〜Q21 の回答を反映、未決なし）
+> ステータス: **Draft 1.6**（Q1〜Q25 の回答を反映、未決なし）
 > このディレクトリは、会話で仕様を合意しながら更新する作業中の仕様書です。
 
 ## aufi とは
@@ -14,10 +14,11 @@ const machine = defineMachine({
   initial: { state: "main", value: { count: 0 } },
   states: {
     main: defineState<{ count: number }>({
+      out: [Counter],
       io: [
-        defineArrow(Counter, ({ newCount }) => ({
+        defineArrow(Counter, (_input, { count }) => ({
           state: "main",
-          value: { count: newCount },
+          value: { count: count + 1 },
         })),
       ],
     }),
@@ -31,7 +32,7 @@ React は使いません。JSX の変換、仮想 DOM、DOM の差分更新も�
 
 1. **状態と遷移を中心に置く** — `defineMachine` を読むだけで、誰が状態を変え、どこへ遷移するかを追える（Q1）。
 2. **状態が値を持つ** — 状態は名前だけでなく、型付きの値を持つ。
-3. **遷移は矢印で明示する** — 状態の変化は `defineArrow` で書く。フックで状態を直接書き換えない。
+3. **遷移は矢印で明示する** — 状態の変化は `defineArrow` で書く。`map` は input と現在値を受け取り、フックで状態を直接書き換えない。
 4. **画面は純関数** — レンダラーは状態の値を受け取り、JSX を返す。ユーザー操作は input としてマシンに戻す。
 5. **副作用は状態に属する** — IO は状態に入ったときに起動し、出るときに中断される。
 6. **子マシンで合成する** — 親は `childInput` で子の初期値を渡し、子の完了は親の矢印で受け取る（Q9、Q19）。
@@ -88,6 +89,10 @@ React は使いません。JSX の変換、仮想 DOM、DOM の差分更新も�
 | 親から子への初期値 | `childInput` で渡す | Q19 |
 | input の呼称 | renderer の input と IO の結果を同じ input として扱う | Q20 |
 | 終端状態 | `io` を持たない状態。`final` フラグは持たない | Q21 |
+| 矢印の現在値 | `defineArrow` の `map` が `(input, current)` を受け取る | Q22 |
+| IO の状態値 | IO の `run` が `{ signal, value }` を受け取る | Q23 |
+| 型引数の順序 | `Value, Input` に統一し、`defineRenderer` を `defineIO` の wrapper にする | Q24 |
+| `$Child` の描画 | 複数 renderer が描画したら実行時エラー | Q25 |
 
 ## examples
 
@@ -95,7 +100,8 @@ React は使いません。JSX の変換、仮想 DOM、DOM の差分更新も�
 
 - `defineMachine({ initial, states })` の形に統一
 - 遷移は `{ state, value }` で返す
-- `Counter` の入力は `{ newCount }`
+- `Counter` の input は payload なし。加算は矢印の第2引数 `current` で行う
+- `fetcher` は `run({ signal, value })` の `value.url` を使う
 - `FailedResult` の props は `{ status }`
 - `Loading` を `fetchMachine.loading` の `out` から参照
 - 親から子への初期値を `childInput` で渡す

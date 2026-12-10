@@ -58,7 +58,7 @@ import { createTestMachine } from "@aufi/testing";
 
 const test = createTestMachine(machine);
 test.start();
-test.input(Counter, { newCount: 1 });
+test.input(Counter);
 test.expectState("main", { count: 1 });
 ```
 

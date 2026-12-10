@@ -1,6 +1,6 @@
 # 08. 論点と回答の記録
 
-Q1〜Q21 は回答済み。未決なし。
+Q1〜Q25 は回答済み。未決なし。
 
 ## Q1. このフレームワークの中心的な価値は何か
 
@@ -55,7 +55,7 @@ Q1〜Q21 は回答済み。未決なし。
 **回答**: A。
 
 **決定**: DOM のマウント後に起動し、退場で abort。再入場では再実行、自己遷移では再実行しない。
-IO の入力は当面 `void`。
+IO の起動時に渡す状態の値は Q23 で扱う。
 
 **状態**: 決定
 
@@ -225,7 +225,7 @@ API に `name` は渡さず、変数名を表示に使う。
 - IO の結果
 - 子マシンの完了値
 - `defineRenderer` は意味論的に `defineIO` を継承する。表示されながら同期の input を生む source として扱う。
-- `IO<Input>` の `Input` は IO の結果の型。IO 自身は入力を受け取らない（Q7）。
+- `IO<Value, Input>` の `Value` は IO が読む状態値の型、`Input` は IO の結果の型（Q23）。
 
 **状態**: 決定
 
@@ -233,13 +233,73 @@ API に `name` は渡さず、変数名を表示に使う。
 
 **回答**: `defineState` の `final` はいらない。
 
-**決定**: `io` を持たない（または空の）状態を終端状態とする。
+**決定**: `io` を省略した状態を終端状態とする。
 
 - `final` フラグは持たない。
 - 終端状態は `out` を持てるが、`child` は持てない。
 - 子が終端状態に入ると、親に `{ state, value }` を1回通知する。
 - ルートが終端状態に入ったら、表示を保持したまま停止する。
 - 型は `TerminalStateName` と `DoneOf` で導出する。
+
+**状態**: 決定
+
+## Q22. 矢印に現在値を渡す
+
+**回答**: input だけでなく、現在の値も受け取る。
+
+**決定**: `defineArrow` の `map` を `(input, current) => ...` にする。
+
+- `current` は、矢印が属する状態の現在値。
+- `defineState<Value>` の中では `Value` として文脈的に型付けられる。
+- 遷移を適用する前の値。自己遷移でも同じ。
+- input は source の input のまま。
+- 遷移ロジックを状態の値の計算ではなく、矢印に集められる。
+- `map` は第2引数を使わなくてもよい。
+
+**状態**: 決定
+
+## Q23. IO に状態の値を渡す
+
+**回答**: IO も状態の値を受け取れるべき。
+
+**決定**: `run` の引数を `{ signal, value }` にし、`value` は入場時点の状態の値にする。
+
+- `IO<Value, Input>` の `Value` が `ctx.value` の型。
+- `defineIO<{ url: string }, FetchResult>` のように第1型引数で状態値、第2型引数で結果を指定する。
+- `Value` を省略した場合の `ctx.value` は `unknown`。状態の値を使わない IO は `defineIO<unknown, FetchResult>` のように `Value` に `unknown` を置く。
+- IO は値を読めるが、状態の値を書き換えない。
+- 状態の入場時に実行され、その時点の値を受け取る。
+- 自己遷移では IO を再実行しないため、`value` は入場時のまま。
+- `defineState<Value>` の `io` に置くとき、IO の `Value` が状態の `Value` に代入可能かは `defineArrow` で型検査する。
+- fetcher は `value.url` を使い、URL をハードコードしない。
+
+**状態**: 決定
+
+## Q24. 型引数の順序と defineRenderer の実装
+
+**回答**: `defineIO` と `defineRenderer` で `Value, Input` の順に揃え、`defineRenderer` は `defineIO` の wrapper として作る。
+
+**決定**:
+
+- `IO<Value, Input>`、`Renderer<Value, Input>`、`defineIO<Value, Input>`、`defineRenderer<Value, Input>` の順にする。
+- `Value` は状態の値、`Input` は source が生む input。
+- `defineIO` が input source の生成とライフサイクルを持つ。
+- `defineRenderer` は `defineIO` の wrapper として source を作り、`render` と同期 input の emitter を足す。
+- renderer の input と IO の結果は、同じ input として矢印に渡る（Q20）。
+
+**状態**: 決定
+
+## Q25. $Child を描画する renderer の制限
+
+**回答**: `$Child` を複数の renderer が描画するのは不正。
+
+**決定**:
+
+- 同じ状態で `$Child` を描画できるのは1つの renderer だけ。
+- 複数の renderer が `$Child` を描画しようとしたら、2つ目で実行時エラーにする。
+- 同じ描画インスタンスの再描画は許可する。
+- 同じ renderer 定義でも、別の描画インスタンスなら複数として扱う。
+- 型では防がず、実行時に検査する。`out` は複数持てるため。
 
 **状態**: 決定
 
@@ -273,3 +333,7 @@ API に `name` は渡さず、変数名を表示に使う。
 | Q19 | `childInput` で親から子へ初期値を渡す | 決定 |
 | Q20 | renderer の input と IO の結果を input に統一 | 決定 |
 | Q21 | `final` を廃止し、`io` の有無で終端を表す | 決定 |
+| Q22 | `defineArrow` の `map` が現在値も受け取る | 決定 |
+| Q23 | IO が `run({ signal, value })` で状態値を受け取る | 決定 |
+| Q24 | 型引数を `Value, Input` に統一し、`defineRenderer` を `defineIO` の wrapper にする | 決定 |
+| Q25 | 複数 renderer の `$Child` 描画を実行時エラーにする | 決定 |

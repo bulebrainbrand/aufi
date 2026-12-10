@@ -25,7 +25,7 @@
 
 ```tsx
 const view = (
-  <button onClick={() => input({ newCount: count + 1 })}>
+  <button onClick={() => input()}>
     {count}
   </button>
 );
@@ -132,6 +132,10 @@ function renderRenderer(host, value) {
 ## $Child
 
 - `child` を持つ状態では、`$Child` が子マシンの現在状態を描画する。
+- `$Child` を描画できるのは、同じ状態につき1つの renderer だけ。
+- 複数の renderer が `$Child` を描画しようとしたら、2つ目で実行時エラーにする。
+- 同じ描画インスタンスの再描画で `$Child` を呼ぶのは許可する。
+- 同じ renderer 定義でも、別の描画インスタンスなら複数として扱う。
 - `$Child` は専用の DOM コンテナを持ち、親の値更新では中身を壊さない。
 - 子の状態遷移は子のコンテナの中だけで DOM を更新する。
 - 子が終端状態に入っても、親が遷移するまでは表示を保持する。

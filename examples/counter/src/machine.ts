@@ -9,10 +9,11 @@ export const machine = defineMachine({
   initial: { state: "main", value: { count: 0 } },
   states: {
     main: defineState<{ count: number }>({
+      out: [Counter],
       io: [
-        defineArrow(Counter, ({ newCount }) => ({
+        defineArrow(Counter, (_input, { count }) => ({
           state: "main",
-          value: { count: newCount },
+          value: { count: count + 1 },
         })),
       ],
     }),

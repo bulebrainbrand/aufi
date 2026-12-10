@@ -13,6 +13,7 @@
 6. 子マシンの `$Child` を型で表す
 7. JSX の要素・属性・イベントを型で表す
 8. 終端状態と完了値の型を導出する
+9. IO が受け取る状態値の型と、置かれた状態の値を検査する
 
 ## 基本の型
 
@@ -101,17 +102,32 @@ export type Renderer<Value, Input = void> = InputSource<Input> & {
   ) => Child;
 };
 
+export interface IOContext<Value = unknown> {
+  readonly signal: AbortSignal;
+  readonly value: Value;
+}
+
+export type IO<Value = unknown, Input = void> = InputSource<Input> & {
+  readonly kind: "io";
+  readonly run: (ctx: IOContext<Value>) => Promise<Input>;
+};
+
 export interface StateDef<Value> {
   readonly out?: readonly Renderer<Value, void>[];
-  readonly io?: readonly Arrow[];
+  readonly io?: readonly Arrow<any, any, any, Value>[];
   readonly child?: Machine;
   readonly childInput?: (value: Value) => unknown;
 }
 ```
 
+- `defineState` は `io` を書いたかどうかを戻り値の型に残す（03 の overload）。
 - `out` は入力を持たないレンダラーだけを受け取る（`Input = void`）。
 - `io` の矢印は `InputOf` で input を取り出す。
 - レンダラーと IO は同じ `InputSource` を継承し、どちらの input も矢印の `map` に同じ型で渡る（Q20）。
+- 実装では `defineRenderer` は `defineIO` の wrapper。`InputSource` の生成を共通化し、レンダラーは表示と同期 input を足す（Q24）。
+- `IO<Value, Input>` の `Value` は `run` に渡す状態値の型。`IOContext<Value>` の `value` に入る（Q23）。
+- `IO` の `Value` が状態の `Value` に代入可能かは、`defineArrow` の IO source overload で検査する。
+- `defineState<Value>` の `io` では、矢印の `map` の第2引数が `Value` として文脈的に型付けられる。
 - 状態の値がレンダラーの props を満たすかを、`out` の代入時に検査する。
 - `$Child` は状態の値に含めない。`PropsFor` が自動で足す。
 
@@ -119,7 +135,7 @@ export interface StateDef<Value> {
 export type InputOf<S> =
   S extends Machine<any> ? DoneOf<S> :
   S extends Renderer<any, infer Input> ? Input :
-  S extends IO<infer Input> ? Input :
+  S extends IO<any, infer Input> ? Input :
   never;
 ```
 
@@ -127,8 +143,8 @@ export type InputOf<S> =
 
 ```ts
 export type TerminalStateName<States> = {
-  [K in keyof States & string]: States[K] extends { io: infer IO }
-    ? IO extends readonly [] ? K : never
+  [K in keyof States & string]: States[K] extends { io: readonly Arrow<any, any, any, any>[] }
+    ? never
     : K;
 }[keyof States & string];
 
